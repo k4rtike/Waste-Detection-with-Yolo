@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Waste Detection System — YOLOv5 + OpenCV</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo-dot"></div>
+      <div>
+        <h1>Waste Detection System</h1>
+        <p class="subtitle">YOLOv5 &middot; OpenCV &middot; FastAPI Real-Time Classifier</p>
+      </div>
+    </div>
+    <div class="status-pills">
+      <span id="health-pill" class="pill pill-loading">Checking API...</span>
+      <span id="backend-pill" class="pill pill-neutral">Backend: —</span>
+      <span class="pill pill-metric">88% mAP@0.5</span>
+      <span class="pill pill-metric">~28 FPS</span>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="error-banner" class="error-banner hidden" role="alert">
+      <strong id="error-code">ERROR</strong>
+      <span id="error-message"></span>
+      <button id="error-close" type="button" aria-label="Dismiss">&times;</button>
+    </div>
+
+    <section class="controls-bar">
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-tab="single" type="button">Single Image</button>
+        <button class="tab" data-tab="batch" type="button">Batch Upload</button>
+        <button class="tab" data-tab="stream" type="button">Live Webcam Stream</button>
+      </div>
+      <div class="threshold-control">
+        <label for="conf-slider">Confidence: <strong id="conf-value">0.45</strong></label>
+        <input id="conf-slider" type="range" min="0.05" max="0.95" step="0.05" value="0.45" />
+      </div>
+    </section>
+
+    <!-- Single Image Panel -->
+    <section id="panel-single" class="panel active">
+      <div class="grid-2">
+        <div class="card">
+          <h2>Upload Waste Image</h2>
+          <label id="single-dropzone" class="dropzone" for="single-input">
+            <input id="single-input" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" hidden />
+            <span class="dropzone-title">Click or drag &amp; drop an image</span>
+            <span class="dropzone-hint">Supports JPEG, PNG, WEBP (max 10 MB)</span>
+          </label>
+          <button id="single-run-btn" class="btn-primary" type="button" disabled>Run Detection</button>
+          <div class="metrics-row">
+            <div class="metric-box">
+              <span class="metric-label">Detections</span>
+              <span id="single-count" class="metric-val">—</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-label">Latency</span>
+              <span id="single-latency" class="metric-val">—</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-label">Throughput</span>
+              <span id="single-fps" class="metric-val">—</span>
+            </div>
+          </div>
+          <div id="single-table-wrap" class="table-wrap hidden">
+            <table>
+              <thead>
+                <tr>
+                  <th>Class</th>
+                  <th>Confidence</th>
+                  <th>Bounding Box [x1, y1, x2, y2]</th>
+                </tr>
+              </thead>
+              <tbody id="single-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card canvas-card">
+          <h2>Annotated Output</h2>
+          <div class="canvas-wrapper">
+            <canvas id="single-canvas"></canvas>
+            <p id="single-placeholder" class="placeholder">Select an image to preview detections.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Batch Upload Panel -->
+    <section id="panel-batch" class="panel">
+      <div class="card">
+        <h2>Batch Waste Classification</h2>
+        <label class="dropzone" for="batch-input">
+          <input id="batch-input" type="file" multiple accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" hidden />
+          <span class="dropzone-title">Select up to 16 images</span>
+          <span id="batch-file-count" class="dropzone-hint">No files selected</span>
+        </label>
+        <button id="batch-run-btn" class="btn-primary" type="button" disabled>Analyze Batch</button>
+
+        <div id="batch-summary" class="hidden">
+          <h3>Aggregated Category Counts</h3>
+          <div id="batch-counts-grid" class="counts-grid"></div>
+          <div id="batch-results-list" class="batch-results"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Live Stream Panel -->
+    <section id="panel-stream" class="panel">
+      <div class="grid-2">
+        <div class="card">
+          <h2>Webcam Input</h2>
+          <div class="canvas-wrapper">
+            <video id="stream-video" autoplay playsinline muted></video>
+          </div>
+          <div class="btn-row">
+            <button id="stream-start-btn" class="btn-primary" type="button">Start Camera &amp; Detect</button>
+            <button id="stream-stop-btn" class="btn-secondary" type="button" disabled>Stop</button>
+          </div>
+          <div class="metrics-row">
+            <div class="metric-box">
+              <span class="metric-label">Live Detections</span>
+              <span id="stream-count" class="metric-val">—</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-label">Frame Latency</span>
+              <span id="stream-latency" class="metric-val">—</span>
+            </div>
+            <div class="metric-box">
+              <span class="metric-label">Stream FPS</span>
+              <span id="stream-fps" class="metric-val">—</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="card canvas-card">
+          <h2>Real-Time Annotated Frame</h2>
+          <div class="canvas-wrapper">
+            <img id="stream-annotated" alt="Annotated stream frame" class="hidden" />
+            <p id="stream-placeholder" class="placeholder">Start camera to view real-time detections.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

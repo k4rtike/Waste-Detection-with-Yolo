@@ -7,6 +7,9 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from fastapi import Depends, FastAPI, File, Query, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 import numpy as np
 
 from src.config import BENCHMARK_METRICS, WASTE_CLASSES, api_config, model_config
@@ -50,8 +53,23 @@ def create_app(detector_instance: Optional[WasteDetector] = None) -> FastAPI:
         description=api_config.description,
         version=api_config.version,
     )
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
     register_exception_handlers(application)
     application.state.detector = detector_instance or WasteDetector()
+
+    static_dir = Path(__file__).resolve().parent.parent / "static"
+    if static_dir.is_dir():
+        application.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
+
+        @application.get("/", include_in_schema=False)
+        async def serve_frontend() -> FileResponse:
+            return FileResponse(str(static_dir / "index.html"))
 
     def get_detector() -> WasteDetector:
         return application.state.detector

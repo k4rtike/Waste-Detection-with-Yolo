@@ -36,6 +36,12 @@ def client() -> TestClient:
 # ---------------------------------------------------------------------------
 
 
+def test_frontend_index_served(client: TestClient) -> None:
+    resp = client.get("/")
+    assert resp.status_code == 200
+    assert "Waste Detection System" in resp.text
+
+
 def test_health_endpoint(client: TestClient) -> None:
     resp = client.get("/health")
     assert resp.status_code == 200
