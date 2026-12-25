@@ -216,3 +216,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Model weights & local artifacts
+*.pt
+*.pth
+*.onnx
+weights/
+.DS_Store
+Thumbs.db

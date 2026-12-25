@@ -1,0 +1,17 @@
+# Core API & Server
+fastapi>=0.110.0
+uvicorn[standard]>=0.29.0
+pydantic>=2.6.0
+python-multipart>=0.0.9
+
+# Computer Vision & Deep Learning (YOLOv5 / OpenCV)
+opencv-python-headless>=4.9.0.80
+numpy>=1.26.0
+Pillow>=10.2.0
+torch>=2.2.0
+torchvision>=0.17.0
+ultralytics>=8.1.0
+
+# Testing & HTTP Client
+pytest>=8.0.0
+httpx>=0.27.0
