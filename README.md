@@ -69,6 +69,19 @@ docker run -d -p 8000:8000 --name waste-detector waste-detection-yolo
 
 ---
 
+## Public Cloud Deployment (Free)
+
+### Option 1: Streamlit Community Cloud (`streamlit_app.py`)
+1. Go to [share.streamlit.io](https://share.streamlit.io) and sign in with GitHub.
+2. Click **New app**, select repository `k4rtike/Waste-Detection-with-Yolo`, branch `main`, and main file path `streamlit_app.py`.
+3. Click **Deploy** to get a public `https://<app-name>.streamlit.app` URL.
+
+### Option 2: Render (`render.yaml` + `Dockerfile`)
+1. Go to [render.com](https://render.com) and connect your GitHub repository.
+2. Choose **New Blueprint** (uses `render.yaml`) or **New Web Service** (Docker runtime) to host both the FastAPI REST API and the custom web UI at `/`.
+
+---
+
 ## API Reference & `curl` Examples
 
 ### 1. `GET /health`

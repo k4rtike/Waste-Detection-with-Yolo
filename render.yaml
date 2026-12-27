@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: waste-detection-yolo
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: ALLOW_FALLBACK_DETECTOR
+        value: "true"
