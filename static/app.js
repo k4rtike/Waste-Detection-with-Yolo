@@ -7,6 +7,9 @@ const CLASS_COLORS = {
   "e-waste": "#ff4500",
 };
 
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+const ALLOWED_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+
 const confSlider = document.getElementById("conf-slider");
 const confValue = document.getElementById("conf-value");
 const errorBanner = document.getElementById("error-banner");
@@ -18,13 +21,26 @@ document.getElementById("error-close").addEventListener("click", () => {
 });
 
 function showError(code, message) {
-  errorCodeEl.textContent = code || "ERROR";
-  errorMsgEl.textContent = message || "An unexpected error occurred.";
+  errorCodeEl.textContent = String(code || "ERROR");
+  errorMsgEl.textContent = String(message || "An unexpected error occurred.");
   errorBanner.classList.remove("hidden");
 }
 
 function clearError() {
   errorBanner.classList.add("hidden");
+}
+
+function validateClientFile(file) {
+  if (!file) return false;
+  if (file.type && !ALLOWED_MIME_TYPES.has(file.type.toLowerCase())) {
+    showError("UNSUPPORTED_MEDIA_TYPE", "Only JPEG, PNG, and WEBP images are allowed.");
+    return false;
+  }
+  if (file.size > MAX_UPLOAD_BYTES) {
+    showError("PAYLOAD_TOO_LARGE", "File exceeds the 10 MB upload limit.");
+    return false;
+  }
+  return true;
 }
 
 confSlider.addEventListener("input", () => {
@@ -37,7 +53,8 @@ document.querySelectorAll(".tab").forEach((btn) => {
     document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
     document.querySelectorAll(".panel").forEach((p) => p.classList.remove("active"));
     btn.classList.add("active");
-    document.getElementById(`panel-${btn.dataset.tab}`).classList.add("active");
+    const targetPanel = document.getElementById(`panel-${btn.dataset.tab}`);
+    if (targetPanel) targetPanel.classList.add("active");
   });
 });
 
@@ -48,7 +65,7 @@ async function checkHealth() {
   try {
     const res = await fetch("/health");
     const data = await res.json();
-    backendPill.textContent = `Backend: ${data.backend}`;
+    backendPill.textContent = `Backend: ${String(data.backend || "unknown")}`;
     if (data.model_loaded) {
       healthPill.textContent = "API Online (Model Ready)";
       healthPill.className = "pill pill-ok";
@@ -73,7 +90,12 @@ let selectedFile = null;
 let loadedImage = null;
 
 function handleSingleFile(file) {
-  if (!file) return;
+  clearError();
+  if (!validateClientFile(file)) {
+    selectedFile = null;
+    singleRunBtn.disabled = true;
+    return;
+  }
   selectedFile = file;
   singleRunBtn.disabled = false;
   singleDropzone.querySelector(".dropzone-title").textContent = file.name;
@@ -113,7 +135,7 @@ singleRunBtn.addEventListener("click", async () => {
   formData.append("file", selectedFile);
 
   try {
-    const res = await fetch(`/predict/image?conf_threshold=${confSlider.value}`, {
+    const res = await fetch(`/predict/image?conf_threshold=${encodeURIComponent(confSlider.value)}`, {
       method: "POST",
       body: formData,
     });
@@ -123,7 +145,7 @@ singleRunBtn.addEventListener("click", async () => {
       return;
     }
 
-    document.getElementById("single-count").textContent = data.total_detections;
+    document.getElementById("single-count").textContent = String(data.total_detections);
     document.getElementById("single-latency").textContent = `${data.inference_time_ms} ms`;
     document.getElementById("single-fps").textContent = `${data.fps} FPS`;
 
@@ -133,7 +155,7 @@ singleRunBtn.addEventListener("click", async () => {
     }
 
     const tbody = document.getElementById("single-tbody");
-    tbody.innerHTML = "";
+    tbody.replaceChildren();
     data.detections.forEach((det) => {
       const [x1, y1, x2, y2] = det.bbox;
       const color = CLASS_COLORS[det.class_name] || "#38bdf8";
@@ -147,11 +169,19 @@ singleRunBtn.addEventListener("click", async () => {
       ctx.fillText(label, x1, Math.max(18, y1 - 6));
 
       const tr = document.createElement("tr");
-      tr.innerHTML = `
-        <td><strong>${det.class_name}</strong></td>
-        <td>${(det.confidence * 100).toFixed(1)}%</td>
-        <td>[${det.bbox.map((v) => Math.round(v)).join(", ")}]</td>
-      `;
+
+      const tdClass = document.createElement("td");
+      const strongClass = document.createElement("strong");
+      strongClass.textContent = String(det.class_name);
+      tdClass.appendChild(strongClass);
+
+      const tdConf = document.createElement("td");
+      tdConf.textContent = `${(det.confidence * 100).toFixed(1)}%`;
+
+      const tdBox = document.createElement("td");
+      tdBox.textContent = `[${det.bbox.map((v) => Math.round(v)).join(", ")}]`;
+
+      tr.append(tdClass, tdConf, tdBox);
       tbody.appendChild(tr);
     });
     document.getElementById("single-table-wrap").classList.remove("hidden");
@@ -166,9 +196,12 @@ const batchRunBtn = document.getElementById("batch-run-btn");
 let batchFiles = [];
 
 batchInput.addEventListener("change", (e) => {
-  batchFiles = Array.from(e.target.files || []);
+  clearError();
+  const candidates = Array.from(e.target.files || []);
+  const validFiles = candidates.filter(validateClientFile);
+  batchFiles = validFiles.slice(0, 16);
   document.getElementById("batch-file-count").textContent =
-    batchFiles.length > 0 ? `${batchFiles.length} file(s) selected` : "No files selected";
+    batchFiles.length > 0 ? `${batchFiles.length} valid file(s) selected` : "No files selected";
   batchRunBtn.disabled = batchFiles.length === 0;
 });
 
@@ -179,7 +212,7 @@ batchRunBtn.addEventListener("click", async () => {
   batchFiles.forEach((f) => formData.append("files", f));
 
   try {
-    const res = await fetch(`/predict/batch?conf_threshold=${confSlider.value}`, {
+    const res = await fetch(`/predict/batch?conf_threshold=${encodeURIComponent(confSlider.value)}`, {
       method: "POST",
       body: formData,
     });
@@ -190,20 +223,38 @@ batchRunBtn.addEventListener("click", async () => {
     }
 
     const countsGrid = document.getElementById("batch-counts-grid");
-    countsGrid.innerHTML = "";
+    countsGrid.replaceChildren();
     Object.entries(data.aggregated_counts).forEach(([cls, count]) => {
       const card = document.createElement("div");
       card.className = "count-card";
-      card.innerHTML = `<div class="cls">${cls}</div><div class="num">${count}</div>`;
+
+      const clsDiv = document.createElement("div");
+      clsDiv.className = "cls";
+      clsDiv.textContent = String(cls);
+
+      const numDiv = document.createElement("div");
+      numDiv.className = "num";
+      numDiv.textContent = String(count);
+
+      card.append(clsDiv, numDiv);
       countsGrid.appendChild(card);
     });
 
     const list = document.getElementById("batch-results-list");
-    list.innerHTML = "";
+    list.replaceChildren();
     data.results.forEach((r) => {
       const row = document.createElement("div");
       row.className = "batch-item";
-      row.innerHTML = `<span><strong>${r.filename}</strong></span><span>${r.total_detections} detections (${r.inference_time_ms} ms)</span>`;
+
+      const nameSpan = document.createElement("span");
+      const strongName = document.createElement("strong");
+      strongName.textContent = String(r.filename);
+      nameSpan.appendChild(strongName);
+
+      const statsSpan = document.createElement("span");
+      statsSpan.textContent = `${r.total_detections} detections (${r.inference_time_ms} ms)`;
+
+      row.append(nameSpan, statsSpan);
       list.appendChild(row);
     });
     document.getElementById("batch-summary").classList.remove("hidden");
@@ -243,7 +294,7 @@ async function processStreamFrame() {
     if (!res.ok) {
       showError(data.error_code, data.message);
     } else {
-      document.getElementById("stream-count").textContent = data.total_detections;
+      document.getElementById("stream-count").textContent = String(data.total_detections);
       document.getElementById("stream-latency").textContent = `${data.inference_time_ms} ms`;
       document.getElementById("stream-fps").textContent = `${data.fps} FPS`;
       if (data.annotated_frame_base64) {

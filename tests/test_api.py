@@ -224,3 +224,39 @@ def test_503_model_unavailable_and_timeout(monkeypatch: pytest.MonkeyPatch) -> N
     )
     assert resp_timeout.status_code == 503
     assert resp_timeout.json()["error_code"] == "SERVICE_UNAVAILABLE"
+
+
+# ---------------------------------------------------------------------------
+# 3. Web Security Hardening Tests
+# ---------------------------------------------------------------------------
+
+
+def test_security_headers_present(client: TestClient) -> None:
+    resp = client.get("/")
+    assert resp.status_code == 200
+    assert resp.headers.get("x-content-type-options") == "nosniff"
+    assert resp.headers.get("x-frame-options") == "DENY"
+    assert resp.headers.get("referrer-policy") == "strict-origin-when-cross-origin"
+    csp = resp.headers.get("content-security-policy", "")
+    assert "default-src 'self'" in csp
+    assert "object-src 'none'" in csp
+
+
+def test_filename_path_traversal_sanitized(client: TestClient) -> None:
+    img_bytes = _make_test_image_bytes(".jpg")
+    resp = client.post(
+        "/predict/image",
+        files={"file": ("../../etc/evil.jpg", img_bytes, "image/jpeg")},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["filename"] == "evil.jpg"
+
+
+def test_stream_frame_oversized_payload_rejected(client: TestClient) -> None:
+    oversized_b64 = "A" * (15 * 1024 * 1024)
+    resp = client.post(
+        "/predict/stream-frame",
+        json={"frame_base64": oversized_b64},
+    )
+    assert resp.status_code == 413
+    assert resp.json()["error_code"] == "PAYLOAD_TOO_LARGE"

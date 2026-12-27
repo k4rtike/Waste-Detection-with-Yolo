@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from fastapi import Depends, FastAPI, File, Query, UploadFile
+from fastapi import Depends, FastAPI, File, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 import numpy as np
 
@@ -53,13 +54,36 @@ def create_app(detector_instance: Optional[WasteDetector] = None) -> FastAPI:
         description=api_config.description,
         version=api_config.version,
     )
+    allowed_origins_env = os.getenv("ALLOWED_ORIGINS", "http://localhost:8000,http://127.0.0.1:8000")
+    allowed_origins = [o.strip() for o in allowed_origins_env.split(",") if o.strip()]
+
     application.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_origins=allowed_origins,
+        allow_credentials=False,
+        allow_methods=["GET", "POST"],
+        allow_headers=["Content-Type"],
     )
+
+    @application.middleware("http")
+    async def add_security_headers(request: Request, call_next) -> Response:
+        response: Response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers["Permissions-Policy"] = "camera=(self), microphone=(), geolocation=()"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; "
+            "img-src 'self' data: blob:; "
+            "style-src 'self'; "
+            "script-src 'self'; "
+            "object-src 'none'; "
+            "base-uri 'self'; "
+            "frame-ancestors 'none';"
+        )
+        if request.headers.get("x-forwarded-proto") == "https":
+            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        return response
     register_exception_handlers(application)
     application.state.detector = detector_instance or WasteDetector()
 
@@ -82,9 +106,9 @@ def create_app(detector_instance: Optional[WasteDetector] = None) -> FastAPI:
             )
         return conf_threshold
 
-    async def _validate_and_decode_upload(upload: UploadFile) -> np.ndarray:
-        filename = upload.filename or ""
-        ext = Path(filename).suffix.lower()
+    async def _validate_and_decode_upload(upload: UploadFile) -> tuple[str, np.ndarray]:
+        safe_name = Path(upload.filename or "unnamed").name
+        ext = Path(safe_name).suffix.lower()
         content_type = (upload.content_type or "").lower()
 
         ext_valid = ext in api_config.allowed_extensions if ext else False
@@ -92,14 +116,14 @@ def create_app(detector_instance: Optional[WasteDetector] = None) -> FastAPI:
 
         if not (ext_valid and (mime_valid or not content_type)):
             raise UnsupportedMediaTypeError(
-                detail={"filename": filename, "content_type": upload.content_type}
+                detail={"filename": safe_name, "content_type": upload.content_type}
             )
 
         raw_bytes = await upload.read()
         if len(raw_bytes) > api_config.max_upload_size_bytes:
             raise PayloadTooLargeError(
                 message=(
-                    f"File '{filename}' exceeds max size of "
+                    f"File '{safe_name}' exceeds max size of "
                     f"{api_config.max_upload_size_bytes // (1024 * 1024)} MB."
                 ),
                 detail={"size_bytes": len(raw_bytes), "max_bytes": api_config.max_upload_size_bytes},
@@ -108,10 +132,10 @@ def create_app(detector_instance: Optional[WasteDetector] = None) -> FastAPI:
         frame = WasteDetector.decode_image_bytes(raw_bytes)
         if frame is None:
             raise InvalidImageError(
-                message=f"Could not decode image file '{filename}'.",
-                detail={"filename": filename},
+                message=f"Could not decode image file '{safe_name}'.",
+                detail={"filename": safe_name},
             )
-        return frame
+        return safe_name, frame
 
     async def _run_inference(
         detector: WasteDetector,
@@ -168,11 +192,11 @@ def create_app(detector_instance: Optional[WasteDetector] = None) -> FastAPI:
     ) -> ImagePredictionResponse:
         """Run YOLOv5 waste detection on a single uploaded image."""
         _validate_conf_threshold(conf_threshold)
-        frame = await _validate_and_decode_upload(file)
+        safe_name, frame = await _validate_and_decode_upload(file)
         result = await _run_inference(detector, frame, conf_threshold, annotate=False)
         items = _to_detection_items(result)
         return ImagePredictionResponse(
-            filename=file.filename,
+            filename=safe_name,
             image_width=result.image_width,
             image_height=result.image_height,
             detections=items,
@@ -209,7 +233,7 @@ def create_app(detector_instance: Optional[WasteDetector] = None) -> FastAPI:
         total_time_ms = 0.0
 
         for upload in files:
-            frame = await _validate_and_decode_upload(upload)
+            safe_name, frame = await _validate_and_decode_upload(upload)
             result = await _run_inference(detector, frame, conf_threshold, annotate=False)
             items = _to_detection_items(result)
             for item in items:
@@ -218,7 +242,7 @@ def create_app(detector_instance: Optional[WasteDetector] = None) -> FastAPI:
             total_time_ms += result.inference_time_ms
             batch_results.append(
                 BatchImageResult(
-                    filename=upload.filename or "unnamed",
+                    filename=safe_name,
                     detections=items,
                     total_detections=len(items),
                     inference_time_ms=result.inference_time_ms,
@@ -243,6 +267,12 @@ def create_app(detector_instance: Optional[WasteDetector] = None) -> FastAPI:
     ) -> StreamFrameResponse:
         """Run real-time waste detection on a base64-encoded video frame."""
         _validate_conf_threshold(payload.conf_threshold)
+        max_b64_chars = int(api_config.max_upload_size_bytes * 1.4) + 128
+        if len(payload.frame_base64) > max_b64_chars:
+            raise PayloadTooLargeError(
+                message="Base64 frame payload exceeds maximum allowed size.",
+                detail={"max_bytes": api_config.max_upload_size_bytes},
+            )
         frame = WasteDetector.decode_base64_frame(payload.frame_base64)
         if frame is None:
             raise InvalidImageError(
